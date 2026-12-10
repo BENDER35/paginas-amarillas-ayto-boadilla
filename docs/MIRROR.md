@@ -4,13 +4,14 @@
 
 | Dirección | Mecanismo | Dónde vive la configuración |
 |---|---|---|
-| **GitHub → GitLab** | 1) *Pull mirror* nativo de GitLab (proyecto → Settings → Repository → Mirroring, `mirror=true`, URL del repo público de GitHub) 2) GitHub Actions empuja ramas y etiquetas | GitLab (pull mirror) y [`.github/workflows/mirror-a-gitlab.yml`](../.github/workflows/mirror-a-gitlab.yml) |
-| **GitLab → GitHub** | Trabajo de GitLab CI *mirror-a-github* que empuja ramas y etiquetas a GitHub | [`.gitlab-ci.yml`](../.gitlab-ci.yml) |
+| **GitHub → GitLab** | GitHub Actions empuja ramas y etiquetas al instante (push). El *pull mirror* nativo se intentó configurar por API el 2026-12-10 pero no quedó activo en el plan gratuito (`import_url` seguía vacío), así que el push de Actions es el mecanismo efectivo | [`.github/workflows/mirror-a-gitlab.yml`](../.github/workflows/mirror-a-gitlab.yml) |
+| **GitLab → GitHub** | 1) Trabajo de GitLab CI *mirror-a-github* 2) **Sondeo cada 10 min** desde GitHub Actions (respaldo necesario: el 2026-12-10 los pipelines de GitLab fallaron con `ci_quota_exceeded`, sin cuota de CI). El sondeo no consume cuota de GitLab: solo hace `fetch` al repo público y empuja a GitHub si GitLab va por delante | [`.gitlab-ci.yml`](../.gitlab-ci.yml) y [`.github/workflows/mirror-desde-gitlab.yml`](../.github/workflows/mirror-desde-gitlab.yml) |
 
-GitLab solo permite **un** pull-mirror por proyecto y no hace «pull + push»
-bidireccional nativo: por eso la segunda dirección se implementa con CI en
-ambos lados. El resultado práctico es el mismo: un commit en un lado
-aparece automáticamente en el otro.
+GitLab solo permite **un** pull-mirror por proyecto, es feature de planes
+superiores, y no hace «pull + push» bidireccional nativo: por eso ambas
+direcciones se implementan con CI. El resultado práctico es el mismo: un
+commit en un lado aparece automáticamente en el otro (en GitLab→GitHub,
+como máximo en ~10 minutos por el sondeo, o al instante si GitLab CI tiene cuota).
 
 ## Por qué no entra en bucle
 
@@ -30,7 +31,7 @@ ni `--force`: solo se empujan ramas/etiquetas en el sentido rápido (fast-forwar
 | Plataforma | Nombre | Scope mínimo | Cómo se creó |
 |---|---|---|---|
 | GitHub | `GITLAB_MIRROR_TOKEN` | GitLab: `write_repository` (+ `api` para el pull mirror si el repo fuera privado) | Token personal de GitLab → `gh secret set GITLAB_MIRROR_TOKEN` |
-| GitLab | `GH_MIRROR_TOKEN` (variable de CI, enmascarada) | GitHub: `repo` | Token de GitHub → variable de CI del proyecto |
+| GitLab | `GH_MIRROR_TOKEN` (variable de CI, enmascarada) | GitHub: `repo` | Token de GitHub (`gh auth token`) → variable de CI del proyecto |
 
 Los tokens **nunca** van en el repositorio: solo en los ajustes secretos de
 cada plataforma. Si revocas un token, el trabajo de espejo avisa
@@ -39,11 +40,30 @@ cada plataforma. Si revocas un token, el trabajo de espejo avisa
 ## Cómo verificarlo (lo que se hizo al publicar)
 
 1. `gh repo view` y API de GitLab muestran el mismo HEAD.
-2. Commit de prueba en GitHub → en minutos está en GitLab (pull mirror /
-   Actions) y el `git ls-remote` de ambos coincide.
-3. Commit de prueba en GitLab → CI de GitLab lo empuja a GitHub y el mismo
-   SHA aparece en GitHub.
+2. Commit de prueba en GitHub → el Action de espejo lo empuja a GitLab en
+   segundos/minutos y el `git ls-remote` de ambos coincide.
+3. Commit de prueba en GitLab → el sondeo programado (o `gh workflow run
+   mirror-desde-gitlab.yml`) lo empuja a GitHub y el mismo SHA aparece allí.
+   (Si GitLab CI tiene cuota, su propio job lo haría al instante; al
+   publicar v1.0.0 la cuota estaba agotada, de ahí el sondeo.)
 4. Commit de reversión en un lado para dejar el árbol limpio (también se espeja).
+
+## Renovación de los secretos
+
+```bash
+# GitHub ← token de tu sesión de glab (funciona como oauth2 para push)
+printf %s "$(glab config get token --host gitlab.com)" | gh secret set GITLAB_MIRROR_TOKEN
+# GitLab ← token de gh
+glab api "projects/<ID_DEL_PROYECTO>" # (ver el id en la URL del proyecto)
+glab api "projects/<ID>/variables" -X POST -f key=GH_MIRROR_TOKEN \
+  -f value="$(gh auth token)" -F masked=true -F protected=false
+```
+
+> Nota (2026-12-10): GitLab respondió `403 Forbidden` al intentar crear un
+> PAT nuevo con el token de glab, y el pull-mirror por API no se activó en el
+> plan gratuito. Por eso el secreto guardado es el token OAuth de la sesión
+> de glab (verificado: autentica para `git push`), renovable con el comando
+> de arriba cuando caduque.
 
 ## Si algún día deja de funcionar
 
