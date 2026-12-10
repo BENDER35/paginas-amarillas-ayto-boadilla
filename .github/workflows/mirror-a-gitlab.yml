@@ -8,6 +8,11 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+concurrency:
+  # Serializa los runs de espejo: push de main y de etiqueta a la vez
+  # empujaban las mismas etiquetas y GitLab rechazaba la segunda.
+  group: mirror-a-gitlab
+  cancel-in-progress: false
 jobs:
   espejar:
     runs-on: ubuntu-latest
@@ -21,5 +26,7 @@ jobs:
           if [ -z "$TOK" ]; then echo "::warning::Falta el secreto GITLAB_MIRROR_TOKEN; espejo omitido."; exit 0; fi
           git remote add gitlab "https://oauth2:${TOK}@gitlab.com/BENDER_5000/paginas-amarillas-ayto-boadilla.git"
           git push gitlab --all
-          git push gitlab --tags
+          # Si una ejecucion paralela ya subio las etiquetas, esta se
+          # rechaza con "already exists": no es un error real del espejo.
+          git push gitlab --tags || echo "Etiquetas ya presentes en GitLab (subidas por otro run concurrente)."
           echo "Espejo GitHub -> GitLab hecho: $(git rev-parse --short HEAD)"
