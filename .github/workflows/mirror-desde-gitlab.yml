@@ -17,6 +17,8 @@ on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+permissions:
+  contents: write   # sin esto, github-actions[bot] recibe 403 al empujar a main
 concurrency:
   group: mirror-desde-gitlab
   cancel-in-progress: false
