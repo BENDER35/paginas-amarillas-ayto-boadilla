@@ -48,6 +48,23 @@ cada plataforma. Si revocas un token, el trabajo de espejo avisa
    publicar v1.0.0 la cuota estaba agotada, de ahí el sondeo.)
 4. Commit de reversión en un lado para dejar el árbol limpio (también se espeja).
 
+### Resultado de la verificación del 2026-12-10 (v1.0.x)
+
+- **GitHub → GitLab ✅**: varios pushes a GitHub llegaron a GitLab en
+  segundos vía `mirror-a-gitlab` (ambos `main` con el mismo SHA).
+- **GitLab → GitHub ✅** (tras dos arreglos reales):
+  1. El primer sondeo falló con `403 Permission denied to github-actions[bot]`
+     al empujar a `main` → se añadió `permissions: contents: write` al
+     workflow y se fusionó el commit de prueba creado en GitLab.
+  2. Un commit posterior creado **directamente en GitLab** (borrar
+     `PRUEBA-ESPEJO.md`) fue empujado a GitHub por el sondeo en ~10 s:
+     `git ls-remote` de ambos repos dio el mismo SHA y el fichero ya no
+     existía en GitHub.
+  3. Además se serializaron los runs del espejo: main + etiqueta a la vez
+     empujaban las etiquetas dos veces y GitLab rechazaba la segunda.
+- GitLab CI quedó en `failed/ci_quota_exceeded` (sin cuota gratuita), por
+  eso el sondeo desde GitHub Actions es la vía efectiva GitLab→GitHub.
+
 ## Renovación de los secretos
 
 ```bash
